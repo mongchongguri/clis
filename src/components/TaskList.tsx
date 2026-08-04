@@ -18,8 +18,10 @@ type TaskListProps = {
   onStart: (task: SavedTask) => void;
   onStop: (task: SavedTask) => void;
   onOpenTerminal: (task: SavedTask, terminalKind: TerminalKind) => void;
+  onOpenFolder: (task: SavedTask) => void;
   onRenameGroup: (fromGroup: string, toGroup: string) => void;
   onReorderGroup: (fromGroup: string, toGroup: string, placement: "before" | "after") => void;
+  onReorderTask: (taskId: string, targetTaskId: string, placement: "before" | "after") => void;
   onEdit: (task: SavedTask) => void;
   onRemove: (taskId: string) => void;
 };
@@ -38,8 +40,10 @@ export function TaskList({
   onStart,
   onStop,
   onOpenTerminal,
+  onOpenFolder,
   onRenameGroup,
   onReorderGroup,
+  onReorderTask,
   onEdit,
   onRemove,
 }: TaskListProps) {
@@ -48,9 +52,21 @@ export function TaskList({
   const [draggingGroup, setDraggingGroup] = useState("");
   const [dragOverGroup, setDragOverGroup] = useState("");
   const [dragPlacement, setDragPlacement] = useState<"before" | "after">("before");
+  const [draggingTaskId, setDraggingTaskId] = useState("");
+  const [dragOverTaskId, setDragOverTaskId] = useState("");
+  const [taskDragPlacement, setTaskDragPlacement] = useState<"before" | "after">("before");
   const draggingGroupRef = useRef("");
   const dragOverGroupRef = useRef("");
   const dragPlacementRef = useRef<"before" | "after">("before");
+  const taskDragRef = useRef({
+    active: false,
+    group: "",
+    pointerId: 0,
+    startY: 0,
+    taskId: "",
+  });
+  const dragOverTaskRef = useRef("");
+  const taskDragPlacementRef = useRef<"before" | "after">("before");
 
   const groupedTasks = tasks.reduce<Record<string, SavedTask[]>>((groups, task) => {
     const group = task.group.trim() || "Default";
@@ -142,6 +158,91 @@ export function TaskList({
       onReorderGroup(sourceGroup, targetGroup, placement);
     }
     finishGroupDrag();
+  };
+
+  const finishTaskDrag = () => {
+    taskDragRef.current = {
+      active: false,
+      group: "",
+      pointerId: 0,
+      startY: 0,
+      taskId: "",
+    };
+    dragOverTaskRef.current = "";
+    taskDragPlacementRef.current = "before";
+    setDraggingTaskId("");
+    setDragOverTaskId("");
+    setTaskDragPlacement("before");
+  };
+
+  const startTaskDrag = (task: SavedTask, event: React.PointerEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    if (event.button !== 0 || target.closest("button, input, select, .terminal-dropdown")) {
+      return;
+    }
+
+    event.currentTarget.setPointerCapture(event.pointerId);
+    taskDragRef.current = {
+      active: false,
+      group: task.group.trim() || "Default",
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      taskId: task.id,
+    };
+    dragOverTaskRef.current = "";
+  };
+
+  const moveTaskDrag = (event: React.PointerEvent<HTMLElement>) => {
+    const source = taskDragRef.current;
+    if (!source.taskId) return;
+
+    if (!source.active) {
+      if (Math.abs(event.clientY - source.startY) < 6) return;
+      source.active = true;
+      setDraggingTaskId(source.taskId);
+    }
+
+    event.preventDefault();
+    const element = document.elementFromPoint(event.clientX, event.clientY);
+    const taskElement = element?.closest<HTMLElement>(".task-card");
+    const targetTaskId = taskElement?.dataset.taskId ?? "";
+    const targetGroup = taskElement?.dataset.group ?? "";
+
+    if (
+      !taskElement ||
+      !targetTaskId ||
+      targetTaskId === source.taskId ||
+      targetGroup !== source.group
+    ) {
+      dragOverTaskRef.current = "";
+      setDragOverTaskId("");
+      return;
+    }
+
+    const rect = taskElement.getBoundingClientRect();
+    const nextPlacement = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+
+    dragOverTaskRef.current = targetTaskId;
+    taskDragPlacementRef.current = nextPlacement;
+    setDragOverTaskId(targetTaskId);
+    setTaskDragPlacement(nextPlacement);
+  };
+
+  const endTaskDrag = (event: React.PointerEvent<HTMLElement>) => {
+    const source = taskDragRef.current;
+    if (!source.taskId) return;
+
+    const targetTaskId = dragOverTaskRef.current;
+    const placement = taskDragPlacementRef.current;
+
+    if (event.currentTarget.hasPointerCapture(source.pointerId)) {
+      event.currentTarget.releasePointerCapture(source.pointerId);
+    }
+
+    if (source.active && source.taskId && targetTaskId) {
+      onReorderTask(source.taskId, targetTaskId, placement);
+    }
+    finishTaskDrag();
   };
 
   return (
@@ -242,9 +343,19 @@ export function TaskList({
                     onOpenTerminal={(terminalKind) =>
                       onOpenTerminal(task, terminalKind || defaultTerminal)
                     }
+                    onOpenFolder={() => onOpenFolder(task)}
                     onTerminalChange={(terminalKind) => onTaskTerminalChange(task.id, terminalKind)}
                     onEdit={() => onEdit(task)}
                     onRemove={() => onRemove(task.id)}
+                    dragging={draggingTaskId === task.id}
+                    dragOverPlacement={
+                      dragOverTaskId === task.id && draggingTaskId !== task.id
+                        ? taskDragPlacement
+                        : undefined
+                    }
+                    onDragStart={(event) => startTaskDrag(task, event)}
+                    onDragMove={moveTaskDrag}
+                    onDragEnd={endTaskDrag}
                   />
                 ))}
               </div>

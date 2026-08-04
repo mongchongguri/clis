@@ -359,6 +359,17 @@ export default function App() {
     }
   };
 
+  const openTaskFolder = async (task: SavedTask) => {
+    try {
+      await invoke("open_task_folder", {
+        cwd: task.cwd,
+      });
+      setMessage("");
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
+
   const changeTaskTerminal = (taskId: string, terminalKind: TerminalKind | "") => {
     setTaskTerminals((current) => {
       const next = { ...current };
@@ -399,6 +410,31 @@ export default function App() {
         fromGroup,
         ...orderedGroups.slice(insertIndex),
       ];
+    });
+  };
+
+  const reorderTask = (taskId: string, targetTaskId: string, placement: "before" | "after") => {
+    if (taskId === targetTaskId) return;
+
+    setTasks((current) => {
+      const sourceIndex = current.findIndex((task) => task.id === taskId);
+      const targetIndex = current.findIndex((task) => task.id === targetTaskId);
+      if (sourceIndex < 0 || targetIndex < 0) return current;
+
+      const sourceTask = current[sourceIndex];
+      const targetTask = current[targetIndex];
+      const sourceGroup = sourceTask.group.trim() || DEFAULT_GROUP;
+      const targetGroup = targetTask.group.trim() || DEFAULT_GROUP;
+      if (sourceGroup !== targetGroup) return current;
+
+      const next = [...current];
+      const [movedTask] = next.splice(sourceIndex, 1);
+      const adjustedTargetIndex = next.findIndex((task) => task.id === targetTaskId);
+      if (adjustedTargetIndex < 0) return current;
+
+      const insertIndex = placement === "after" ? adjustedTargetIndex + 1 : adjustedTargetIndex;
+      next.splice(insertIndex, 0, movedTask);
+      return next;
     });
   };
 
@@ -631,8 +667,10 @@ export default function App() {
           onStart={startTask}
           onStop={stopTask}
           onOpenTerminal={openTaskTerminal}
+          onOpenFolder={openTaskFolder}
           onRenameGroup={renameGroup}
           onReorderGroup={reorderGroup}
+          onReorderTask={reorderTask}
           onEdit={editTask}
           onRemove={removeTask}
         />

@@ -1030,10 +1030,57 @@ label {
   cursor: pointer;
   background: #ffffff;
   border-bottom: 1px solid #eaeef2;
+  user-select: none;
 }
 
 .task-card.dropdown-open {
   z-index: 35;
+}
+
+.task-card.dragging {
+  opacity: 0.58;
+  cursor: grabbing;
+}
+
+.task-card.drag-over::before {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  z-index: 5;
+  height: 2px;
+  border-radius: 999px;
+  background: #f97316;
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.14);
+  content: "";
+  pointer-events: none;
+}
+
+.task-card.drag-over::after {
+  position: absolute;
+  z-index: 6;
+  left: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f97316;
+  content: "";
+  pointer-events: none;
+}
+
+.task-card.drag-over-before::before {
+  top: -1px;
+}
+
+.task-card.drag-over-before::after {
+  top: -4px;
+}
+
+.task-card.drag-over-after::before {
+  bottom: -1px;
+}
+
+.task-card.drag-over-after::after {
+  bottom: -4px;
 }
 
 .task-row {

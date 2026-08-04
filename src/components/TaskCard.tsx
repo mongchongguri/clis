@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { AlertCircle, Pencil, Play, Square, SquareTerminal, Trash2 } from "lucide-react";
+import { AlertCircle, FolderOpen, Pencil, Play, Square, SquareTerminal, Trash2 } from "lucide-react";
 import { formatTime } from "../lib/format";
 import { validateOnClient } from "../lib/commandValidation";
 import type { RuntimeStatus, SavedTask, TerminalAvailability, TerminalKind } from "../types";
@@ -16,9 +16,15 @@ type TaskCardProps = {
   onStart: () => void;
   onStop: () => void;
   onOpenTerminal: (terminalKind: TerminalKind | "") => void;
+  onOpenFolder: () => void;
   onTerminalChange: (terminalKind: TerminalKind | "") => void;
   onEdit: () => void;
   onRemove: () => void;
+  dragging?: boolean;
+  dragOverPlacement?: "before" | "after";
+  onDragStart?: (event: React.PointerEvent<HTMLElement>) => void;
+  onDragMove?: (event: React.PointerEvent<HTMLElement>) => void;
+  onDragEnd?: (event: React.PointerEvent<HTMLElement>) => void;
 };
 
 export function TaskCard({
@@ -32,9 +38,15 @@ export function TaskCard({
   onStart,
   onStop,
   onOpenTerminal,
+  onOpenFolder,
   onTerminalChange,
   onEdit,
   onRemove,
+  dragging = false,
+  dragOverPlacement,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
 }: TaskCardProps) {
   const running = Boolean(status?.running);
   const hasError =
@@ -58,6 +70,7 @@ export function TaskCard({
   const canOpenTerminal = terminals.some(
     (terminal) => terminal.kind === effectiveTerminal && terminal.available,
   );
+  const canOpenFolder = Boolean(task.cwd.trim());
 
   const stopPropagation = (callback: () => void) => {
     return (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -71,7 +84,23 @@ export function TaskCard({
   };
 
   return (
-    <article className={`task-card ${selected ? "selected" : ""}`} onClick={onSelect}>
+    <article
+      className={[
+        "task-card",
+        selected ? "selected" : "",
+        dragging ? "dragging" : "",
+        dragOverPlacement ? `drag-over drag-over-${dragOverPlacement}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-task-id={task.id}
+      data-group={task.group.trim() || "Default"}
+      onClick={onSelect}
+      onPointerCancel={onDragEnd}
+      onPointerDown={onDragStart}
+      onPointerMove={onDragMove}
+      onPointerUp={onDragEnd}
+    >
       <div className="task-row">
         <div className="task-head">
           <div className="task-main">
@@ -134,6 +163,14 @@ export function TaskCard({
               title="터미널 열기"
             >
               <SquareTerminal size={16} />
+            </button>
+            <button
+              className="icon-button"
+              onClick={stopPropagation(onOpenFolder)}
+              disabled={!canOpenFolder}
+              title="폴더 열기"
+            >
+              <FolderOpen size={16} />
             </button>
             <button className="toolbar-icon-button" onClick={stopPropagation(onEdit)} title="수정">
               <Pencil size={16} />

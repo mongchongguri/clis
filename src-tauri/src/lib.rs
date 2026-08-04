@@ -318,6 +318,57 @@ fn open_terminal(cwd: String, terminal_kind: String) -> Result<(), String> {
         .map_err(|error| format!("터미널 실행 실패: {error}"))
 }
 
+#[tauri::command]
+fn open_task_folder(cwd: String) -> Result<(), String> {
+    let cwd = PathBuf::from(cwd.trim());
+    if cwd.as_os_str().is_empty() || !cwd.exists() || !cwd.is_dir() {
+        return Err("열 수 있는 작업 폴더가 존재하지 않습니다.".to_string());
+    }
+
+    open_folder(&cwd)
+}
+
+fn open_folder(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("explorer.exe");
+        command
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        return command
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("폴더 열기 실패: {error}"));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("폴더 열기 실패: {error}"))
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("폴더 열기 실패: {error}"))
+    }
+}
+
 fn open_external_url(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -1029,6 +1080,7 @@ pub fn run() {
             get_terminal_availability,
             get_system_metrics,
             open_localhost_port,
+            open_task_folder,
             open_terminal
         ])
         .run(tauri::generate_context!())
