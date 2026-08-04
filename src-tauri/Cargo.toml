@@ -1,6 +1,6 @@
 [package]
 name = "clis"
-version = "1.0.9"
+version = "1.0.10"
 description = "Local command button controller"
 authors = ["clis"]
 edition = "2021"

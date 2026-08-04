@@ -331,23 +331,29 @@ fn open_task_folder(cwd: String) -> Result<(), String> {
 fn open_folder(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let mut command = Command::new("explorer.exe");
-        command
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            command.creation_flags(CREATE_NO_WINDOW);
+        use std::{os::windows::ffi::OsStrExt, ptr};
+        use windows_sys::{core::PCWSTR, Win32::UI::Shell::ShellExecuteW};
+
+        const SW_SHOWNORMAL: i32 = 1;
+
+        let operation = wide_null("open");
+        let file: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                ptr::null_mut(),
+                operation.as_ptr() as PCWSTR,
+                file.as_ptr() as PCWSTR,
+                ptr::null(),
+                ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        } as isize;
+
+        if result > 32 {
+            return Ok(());
         }
 
-        return command
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| format!("폴더 열기 실패: {error}"));
+        return Err(format!("폴더 열기 실패: ShellExecuteW error {result}"));
     }
 
     #[cfg(target_os = "macos")]
@@ -367,6 +373,16 @@ fn open_folder(path: &Path) -> Result<(), String> {
             .map(|_| ())
             .map_err(|error| format!("폴더 열기 실패: {error}"))
     }
+}
+
+#[cfg(windows)]
+fn wide_null(value: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+
+    std::ffi::OsStr::new(value)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 fn open_external_url(url: &str) -> Result<(), String> {
