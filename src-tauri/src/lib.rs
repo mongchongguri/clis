@@ -8,7 +8,7 @@ use std::{
     net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -594,8 +594,7 @@ where
     R: std::io::Read + Send + 'static,
 {
     thread::spawn(move || {
-        let reader = BufReader::new(reader);
-        for line in reader.lines().map_while(Result::ok) {
+        for line in task_output_lines(BufReader::new(reader)) {
             let normalized_line = strip_ansi_codes(&line);
             let log = LogEntry {
                 task_id: task_id.clone(),
@@ -633,6 +632,38 @@ where
             }
         }
     });
+}
+
+fn task_output_lines(reader: impl BufRead) -> impl Iterator<Item = String> {
+    reader.split(b'\n').map_while(Result::ok).map(|line| {
+        let bytes = line.strip_suffix(b"\r").unwrap_or(&line);
+        match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_owned(),
+            #[cfg(windows)]
+            Err(_) => decode_windows_output(bytes)
+                .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()),
+            #[cfg(not(windows))]
+            Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+        }
+    })
+}
+
+#[cfg(windows)]
+fn decode_windows_output(bytes: &[u8]) -> Option<String> {
+    use std::ptr;
+    use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_ACP};
+
+    let len = i32::try_from(bytes.len()).ok()?;
+    // Query Windows for the UTF-16 buffer size before converting the line.
+    unsafe {
+        let size = MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, ptr::null_mut(), 0);
+        if size == 0 {
+            return None;
+        }
+        let mut wide = vec![0; size as usize];
+        let written = MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), size);
+        (written > 0).then(|| String::from_utf16_lossy(&wide[..written as usize]))
+    }
 }
 
 fn spawn_waiter(app: AppHandle, task_id: String, child: Arc<Mutex<Child>>) {
@@ -1047,30 +1078,26 @@ fn has_forbidden_shell_operator(input: &str) -> bool {
 }
 
 fn detect_port(line: &str) -> Option<u16> {
-    let patterns = [
-        r"(?i)(?:https?://)?(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|0\.0\.0\.0|\[::1\]|\[::\]|::1):(\d{2,5})",
-        r"(?i)\b(?:port|listen(?:ing)?|server|local|network|address|url)\b[^\d]{0,30}(\d{2,5})\b",
-        r"(?i)\b(?:started|ready|running|available|serving)\b.{0,50}\b(?:on|at)\b[^\d]{0,30}(\d{2,5})\b",
-    ];
+    static PATTERNS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+        [
+            r"(?i)(?:https?://)?(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|0\.0\.0\.0|\[::1\]|\[::\]|::1):(\d{2,5})",
+            r"(?i)\b(?:port|listen(?:ing)?|server|local|network|address|url)\b[^\d]{0,30}(\d{2,5})\b",
+            r"(?i)\b(?:started|ready|running|available|serving)\b.{0,50}\b(?:on|at)\b[^\d]{0,30}(\d{2,5})\b",
+        ]
+        .map(|pattern| Regex::new(pattern).expect("valid port detection pattern"))
+    });
 
-    for pattern in patterns {
-        if let Some(port) = detect_port_by_pattern(line, pattern) {
-            return Some(port);
-        }
-    }
-    None
+    PATTERNS.iter().find_map(|pattern| {
+        let captures = pattern.captures(line)?;
+        parse_port(captures.get(1)?.as_str())
+    })
 }
 
 fn strip_ansi_codes(line: &str) -> String {
-    Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]")
-        .map(|regex| regex.replace_all(line, "").into_owned())
-        .unwrap_or_else(|_| line.to_string())
-}
-
-fn detect_port_by_pattern(line: &str, pattern: &str) -> Option<u16> {
-    let regex = Regex::new(pattern).ok()?;
-    let captures = regex.captures(line)?;
-    parse_port(captures.get(1)?.as_str())
+    static ANSI_CODES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").expect("valid ANSI escape pattern")
+    });
+    ANSI_CODES.replace_all(line, "").into_owned()
 }
 
 fn parse_port(value: &str) -> Option<u16> {
@@ -1143,7 +1170,17 @@ fn set_windows_app_user_model_id() {}
 
 #[cfg(test)]
 mod tests {
-    use super::{detect_port, strip_ansi_codes};
+    use super::{detect_port, strip_ansi_codes, task_output_lines};
+
+    #[test]
+    fn continues_reading_after_non_utf8_output() {
+        // A child may mix ASCII logs with legacy Windows-encoded messages.
+        let output = &b"Building\r\n\xc7\xd1\xb1\xdb\r\nStarted on port 8080"[..];
+        let lines: Vec<_> = task_output_lines(output).collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], "Building");
+        assert_eq!(lines[2], "Started on port 8080");
+    }
 
     #[test]
     fn detects_ports_from_common_dev_server_output() {

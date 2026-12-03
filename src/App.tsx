@@ -184,20 +184,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const unlisteners: UnlistenFn[] = [];
+    const trackListener = (registration: Promise<UnlistenFn>) => {
+      registration.then((unlisten) => {
+        if (cancelled) unlisten();
+        else unlisteners.push(unlisten);
+      }).catch((error) => {
+        if (!cancelled) setMessage(String(error));
+      });
+    };
 
-    listen<LogEntry>("task://output", (event) => {
+    trackListener(listen<LogEntry>("task://output", (event) => {
+      if (cancelled) return;
       setLogs((current) => [...current.slice(-799), event.payload]);
-    }).then((unlisten) => unlisteners.push(unlisten));
+    }));
 
-    listen<RuntimeStatus>("task://status", (event) => {
+    trackListener(listen<RuntimeStatus>("task://status", (event) => {
+      if (cancelled) return;
       setStatuses((current) => ({
         ...current,
         [event.payload.task_id]: event.payload,
       }));
-    }).then((unlisten) => unlisteners.push(unlisten));
+    }));
 
     return () => {
+      cancelled = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
   }, []);
