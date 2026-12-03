@@ -15,6 +15,9 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(windows)]
+mod terminal;
+
+#[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::FILETIME,
     NetworkManagement::{
@@ -277,6 +280,14 @@ fn open_terminal(cwd: String, terminal_kind: String) -> Result<(), String> {
         .path
         .ok_or_else(|| format!("{}을(를) 열 수 없습니다: {}", availability.label, availability.message))?;
 
+    #[cfg(windows)]
+    let path = terminal::launch_path();
+    #[cfg(windows)]
+    if terminal_kind == "powershell" {
+        return terminal::open_powershell(Path::new(&terminal_path), &cwd, path.as_deref())
+            .map_err(|error| format!("터미널 실행 실패: {error}"));
+    }
+
     let mut command = Command::new(terminal_path);
     command
         .current_dir(&cwd)
@@ -284,13 +295,20 @@ fn open_terminal(cwd: String, terminal_kind: String) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    #[cfg(windows)]
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+
     match terminal_kind.as_str() {
         "git_bash" => {
             command.arg(format!("--cd={}", cwd.display()));
         }
         "windows_terminal" => {
+            // An explicit command line makes Windows Terminal inherit the launcher environment.
             command.args(["-d", cwd.to_string_lossy().as_ref(), "cmd.exe"]);
         }
+        #[cfg(not(windows))]
         "powershell" => {
             command
                 .stdin(Stdio::inherit())
@@ -302,12 +320,6 @@ fn open_terminal(cwd: String, terminal_kind: String) -> Result<(), String> {
                 "-Command",
                 &format!("Set-Location -LiteralPath '{}'", escape_powershell_literal(&cwd)),
             ]);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NEW_CONSOLE: u32 = 0x00000010;
-                command.creation_flags(CREATE_NEW_CONSOLE);
-            }
         }
         _ => return Err("지원하지 않는 터미널입니다.".to_string()),
     }
@@ -431,7 +443,16 @@ fn open_external_url(url: &str) -> Result<(), String> {
 }
 
 fn build_command(parsed: &ParsedCommand) -> Command {
+    #[cfg(windows)]
+    let maven_path = (parsed.executable == "mvn")
+        .then(terminal::launch_path)
+        .flatten();
     let executable = platform_executable(&parsed.executable, &parsed.cwd);
+    #[cfg(windows)]
+    let executable = maven_path
+        .as_deref()
+        .and_then(terminal::maven_in_path)
+        .unwrap_or(executable);
     let mut command = Command::new(executable);
     command
         .args(&parsed.args)
@@ -445,6 +466,9 @@ fn build_command(parsed: &ParsedCommand) -> Command {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         command.creation_flags(CREATE_NO_WINDOW);
+        if let Some(path) = maven_path {
+            command.env("PATH", path);
+        }
     }
 
     command
@@ -560,6 +584,7 @@ fn find_in_path(executable: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.exists())
 }
 
+#[cfg(not(windows))]
 fn escape_powershell_literal(path: &Path) -> String {
     path.to_string_lossy().replace('\'', "''")
 }
